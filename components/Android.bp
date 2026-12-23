@@ -38,6 +38,7 @@ cc_library {
         "libc2plugin_store",
         "libchrome",
         "libcodec2_soft_common",
+        "libstagefright_aidl_bufferpool2",
         "libcutils",
         "liblog",
         "libsfplugin_ccodec_utils",

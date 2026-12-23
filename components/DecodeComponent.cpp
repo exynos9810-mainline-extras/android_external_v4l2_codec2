@@ -198,7 +198,15 @@ std::unique_ptr<VideoFramePool> DecodeComponent::getVideoFramePool(const ui::Siz
     auto poolId = mIntfImpl->getBlockPoolId();
     ALOGI("Using C2BlockPool ID = %" PRIu64 " for allocating output buffers", poolId);
     std::shared_ptr<C2BlockPool> blockPool;
-    auto status = GetCodec2BlockPool(poolId, std::move(sharedThis), &blockPool);
+    c2_status_t status;
+    if (poolId == C2BlockPool::BASIC_GRAPHIC) {
+        // What clients without a surface configure. It neither recycles its buffers nor gives
+        // them an identity, and V4L2 buffers need both, so pool gralloc buffers ourselves.
+        status = CreateCodec2BlockPool(C2PlatformAllocatorStore::GRALLOC, std::move(sharedThis),
+                                       &blockPool);
+    } else {
+        status = GetCodec2BlockPool(poolId, std::move(sharedThis), &blockPool);
+    }
     if (status != C2_OK) {
         ALOGE("Graphic block allocator is invalid: %d", status);
         reportError(status);
