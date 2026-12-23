@@ -78,6 +78,8 @@ uint8_t c2LevelToV4L2Level(C2Config::level_t level) {
         return V4L2_MPEG_VIDEO_H264_LEVEL_5_0;
     case C2Config::LEVEL_AVC_5_1:
         return V4L2_MPEG_VIDEO_H264_LEVEL_5_1;
+    case C2Config::LEVEL_AVC_5_2:
+        return V4L2_MPEG_VIDEO_H264_LEVEL_5_2;
     default:
         ALOGE("Unrecognizable C2 level (value = 0x%x)...", level);
         return 0;
