@@ -273,6 +273,13 @@ c2_status_t FormatConverter::convertBlock(uint64_t frameIndex,
             break;
         case convertMap(VideoPixelFormat::NV21, VideoPixelFormat::NV12):
             ALOGV("%s(): Converting PIXEL_FORMAT_NV21 -> PIXEL_FORMAT_NV12", __func__);
+            // Interleaved chroma, the usual case: swap it with SIMD. Copying it pixel by pixel
+            // takes longer than a frame lasts at 1080p30.
+            if (srcU == srcV + 1 && srcStrideU == srcStrideV) {
+                libyuv::NV21ToNV12(srcY, srcStrideY, srcV, srcStrideV, dstY, dstStrideY, dstUV,
+                                   dstStrideUV, mVisibleSize.width, mVisibleSize.height);
+                break;
+            }
             libyuv::CopyPlane(srcY, srcStrideY, dstY, dstStrideY, mVisibleSize.width,
                               mVisibleSize.height);
             copyPlaneByPixel(srcU, srcStrideU, 2, dstUV, dstStrideUV, 2, mVisibleSize.width / 2,
