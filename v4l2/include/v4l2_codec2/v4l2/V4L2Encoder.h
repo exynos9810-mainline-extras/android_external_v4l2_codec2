@@ -24,6 +24,7 @@ struct BitstreamBuffer;
 struct VideoFramePlane;
 class V4L2Device;
 class V4L2Queue;
+class V4L2WritableBufferRef;
 
 class V4L2Encoder : public VideoEncoder {
 public:
@@ -46,6 +47,7 @@ public:
     void requestKeyframe() override;
 
     VideoPixelFormat inputFormat() const override;
+    bool setInputFormat(VideoPixelFormat format, uint32_t stride) override;
     const ui::Size& visibleSize() const override { return mVisibleSize; }
     const ui::Size& codedSize() const override { return mInputCodedSize; }
 
@@ -129,6 +131,8 @@ private:
 
     // Create input buffers on the V4L2 device input queue.
     bool createInputBuffers();
+    // Get a free input buffer for the frame in the DMA-buf |fd|.
+    std::optional<V4L2WritableBufferRef> getInputBuffer(int fd);
     // Create output buffers on the V4L2 device output queue.
     bool createOutputBuffers();
     // Destroy the input buffers on the V4L2 device input queue.
@@ -174,6 +178,10 @@ private:
 
     // List of frames associated with each buffer in the V4L2 device input queue.
     std::vector<std::unique_ptr<InputFrame>> mInputBuffers;
+    // Set when the client's own buffers are queued, not those of a format convertor.
+    bool mImportsInput = false;
+    // The inode of the DMA-buf each input buffer last held, when |mImportsInput|.
+    std::vector<uint64_t> mSlotInodes;
     // List of bitstream buffers associated with each buffer in the V4L2 device output queue.
     std::vector<std::unique_ptr<BitstreamBuffer>> mOutputBuffers;
 

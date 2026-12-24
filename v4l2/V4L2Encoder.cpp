@@ -8,6 +8,9 @@
 #include <v4l2_codec2/v4l2/V4L2Encoder.h>
 
 #include <stdint.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <algorithm>
 #include <optional>
 #include <vector>
 
@@ -25,6 +28,10 @@
 namespace android {
 
 namespace {
+// Input buffers to hold the client's own buffers in. The kernel maps a DMA-buf into the device when
+// it is queued in an input buffer which held another one, so there should be one for every buffer
+// the client cycles through.
+constexpr size_t kImportedInputBufferCount = 16;
 
 // The maximum size for output buffer, which is chosen empirically for a 1080p video.
 constexpr size_t kMaxBitstreamBufferSizeInBytes = 2 * 1024 * 1024;  // 2MB
@@ -457,10 +464,36 @@ void V4L2Encoder::onDrainDone(bool done) {
     }
 }
 
+bool V4L2Encoder::setInputFormat(VideoPixelFormat format, uint32_t stride) {
+    ALOGV("%s()", __func__);
+    ALOG_ASSERT(mTaskRunner->RunsTasksInCurrentSequence());
+
+    if (mState != State::WAITING_FOR_INPUT_FRAME || mInputQueue->isStreaming() ||
+        !mEncodeRequests.empty()) {
+        return false;
+    }
+
+    const VideoPixelFormat oldFormat = mInputLayout->mFormat;
+    const uint32_t oldStride = mInputLayout->mPlanes[0].mStride;
+
+    destroyInputBuffers();
+    const bool done = configureInputFormat(format, stride) && mInputLayout->mFormat == format &&
+                      mInputLayout->mPlanes[0].mStride == stride;
+    mImportsInput = done;
+    if (!done && !configureInputFormat(oldFormat, oldStride)) {
+        onError();
+        return false;
+    }
+    if (!createInputBuffers()) {
+        onError();
+        return false;
+    }
+    return done;
+}
+
 bool V4L2Encoder::configureInputFormat(VideoPixelFormat inputFormat, uint32_t stride) {
     ALOGV("%s()", __func__);
     ALOG_ASSERT(mTaskRunner->RunsTasksInCurrentSequence());
-    ALOG_ASSERT(mState == State::UNINITIALIZED);
     ALOG_ASSERT(!mInputQueue->isStreaming());
     ALOG_ASSERT(!isEmpty(mVisibleSize));
 
@@ -794,7 +827,7 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
 
     ALOGV("%s(): queuing input buffer (index: %" PRId64 ")", __func__, index);
 
-    auto buffer = mInputQueue->getFreeBuffer();
+    auto buffer = getInputBuffer(frame->fds()[0]);
     if (!buffer) {
         ALOGE("Failed to get free buffer from device input queue");
         return false;
@@ -820,8 +853,16 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
             buffer->setPlaneDataOffset(i, planes[i].mOffset);
             bytesUsed += planes[i].mOffset;
             // Workaround: filling length should not be needed. This is a bug of videobuf2 library.
-            buffer->setPlaneSize(i, mInputLayout->mPlanes[i].mSize + planes[i].mOffset);
-            buffer->setPlaneBytesUsed(i, bytesUsed);
+            size_t length = mInputLayout->mPlanes[i].mSize + planes[i].mOffset;
+            // The device may ask for some padding after a plane which a buffer that was not
+            // made for it, a camera's for instance, ends without. The kernel refuses a length
+            // past the end of the DMA-buf.
+            const off_t dmabufSize = lseek(fds[i], 0, SEEK_END);
+            if (dmabufSize > 0) {
+                length = std::min(length, static_cast<size_t>(dmabufSize));
+            }
+            buffer->setPlaneSize(i, length);
+            buffer->setPlaneBytesUsed(i, std::min(bytesUsed, length));
         }
     } else {
         ALOG_ASSERT(!planes.empty());
@@ -1052,13 +1093,39 @@ bool V4L2Encoder::createInputBuffers() {
 
     // No memory is allocated here, we just generate a list of buffers on the input queue, which
     // will hold memory handles to the real buffers.
-    if (mInputQueue->allocateBuffers(kInputBufferCount, V4L2_MEMORY_DMABUF) < kInputBufferCount) {
+    const size_t count = mImportsInput ? kImportedInputBufferCount : kInputBufferCount;
+    if (mInputQueue->allocateBuffers(count, V4L2_MEMORY_DMABUF) < count) {
         ALOGE("Failed to create V4L2 input buffers.");
         return false;
     }
 
     mInputBuffers.resize(mInputQueue->allocatedBuffersCount());
+    mSlotInodes.assign(mInputBuffers.size(), 0);
     return true;
+}
+
+std::optional<V4L2WritableBufferRef> V4L2Encoder::getInputBuffer(int fd) {
+    ALOG_ASSERT(mTaskRunner->RunsTasksInCurrentSequence());
+
+    struct stat st;
+    if (!mImportsInput || fstat(fd, &st) != 0) return mInputQueue->getFreeBuffer();
+
+    // The input buffer which held this DMA-buf before, or else one which never held any.
+    const uint64_t inode = st.st_ino;
+    for (const uint64_t wanted : {inode, static_cast<uint64_t>(0)}) {
+        for (size_t i = 0; i < mSlotInodes.size(); ++i) {
+            if (mSlotInodes[i] != wanted) continue;
+            auto buffer = mInputQueue->getFreeBuffer(i);
+            if (buffer) {
+                mSlotInodes[i] = inode;
+                return buffer;
+            }
+        }
+    }
+
+    auto buffer = mInputQueue->getFreeBuffer();
+    if (buffer) mSlotInodes[buffer->bufferId()] = inode;
+    return buffer;
 }
 
 bool V4L2Encoder::createOutputBuffers() {

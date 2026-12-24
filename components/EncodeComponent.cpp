@@ -469,6 +469,14 @@ void EncodeComponent::queueTask(std::unique_ptr<C2Work> work) {
             reportError(C2_CORRUPTED);
             return;
         }
+        // Camera frames are NV21. A device that takes them as they are saves copying every one.
+        if (mEncoder->inputFormat() != format && format == VideoPixelFormat::NV21) {
+            const auto planes = getVideoFrameLayout(
+                    work->input.buffers.front()->data().graphicBlocks().front(), &format);
+            if (planes && mEncoder->setInputFormat(format, planes->front().mStride)) {
+                ALOGI("Encoding NV21 input without conversion");
+            }
+        }
         if (mEncoder->inputFormat() != format) {
             ALOG_ASSERT(!mInputFormatConverter);
             ALOGV("Creating input format convertor (%s)",

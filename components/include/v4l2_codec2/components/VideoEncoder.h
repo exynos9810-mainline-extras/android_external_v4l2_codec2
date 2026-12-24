@@ -84,6 +84,9 @@ public:
     virtual void requestKeyframe() = 0;
 
     virtual VideoPixelFormat inputFormat() const = 0;
+    // Have the device take frames of |format| with rows of |stride| bytes as they are. Only
+    // possible before the first frame. On failure the old input format stays in place.
+    virtual bool setInputFormat(VideoPixelFormat format, uint32_t stride) = 0;
     virtual const ui::Size& visibleSize() const = 0;
     virtual const ui::Size& codedSize() const = 0;
 };
