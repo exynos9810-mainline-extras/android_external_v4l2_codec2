@@ -99,6 +99,7 @@ private:
     bool configureDevice(C2Config::profile_t outputProfile,
                          std::optional<const uint8_t> outputH264Level);
     // Configure required and optional H.264 controls on the V4L2 device.
+    bool configureHEVC(std::optional<const uint8_t> outputLevel);
     bool configureH264(C2Config::profile_t outputProfile,
                        std::optional<const uint8_t> outputH264Level);
     // Configure the specified bitrate mode on the V4L2 device.

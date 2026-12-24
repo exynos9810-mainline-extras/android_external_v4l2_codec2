@@ -36,6 +36,10 @@ struct VideoEncoderAcceleratorConfig {
     VideoFrameStorageType mStorageType;
 };
 
+inline bool isHEVCProfile(C2Config::profile_t profile) {
+    return profile >= C2Config::PROFILE_HEVC_MAIN && profile <= C2Config::PROFILE_HEVC_3D_MAIN;
+}
+
 // Convert the specified C2Config level to a V4L2 level.
 uint8_t c2LevelToV4L2Level(C2Config::level_t level);
 
@@ -53,6 +57,10 @@ bool extractSPSPPS(const uint8_t* data, size_t length, std::vector<uint8_t>* sps
 // stores it into |csd|. Returns whether extracting CSD info was successful.
 bool extractCSDInfo(std::unique_ptr<C2StreamInitDataInfo::output>* const csd, const uint8_t* data,
                     size_t length);
+
+// The same for HEVC, where the codec-specific data is the VPS, SPS and PPS.
+bool extractHEVCCSDInfo(std::unique_ptr<C2StreamInitDataInfo::output>* const csd,
+                        const uint8_t* data, size_t length);
 
 // Prepend the specified |sps| and |pps| NAL units (without start codes) to the H.264 |data| stream.
 // The result is copied into |dst|. The provided |sps| and |pps| data will be updated if an SPS or

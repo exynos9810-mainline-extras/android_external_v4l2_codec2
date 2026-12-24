@@ -11,6 +11,7 @@
 
 #include <cutils/properties.h>
 
+#include <v4l2_codec2/common/EncodeHelpers.h>
 #include <v4l2_codec2/common/H264.h>
 #include <v4l2_codec2/components/BitstreamBuffer.h>
 #include <v4l2_codec2/components/EncodeInterface.h>
@@ -65,11 +66,11 @@ bool V4L2EncodeComponent::initializeEncoder() {
     // Get the requested profile and level.
     C2Config::profile_t outputProfile = mInterface->getOutputProfile();
 
-    // CSD only needs to be extracted when using an H.264 profile.
-    mExtractCSD = isH264Profile(outputProfile);
+    // CSD only needs to be extracted when using an H.264 or HEVC profile.
+    mExtractCSD = isH264Profile(outputProfile) || isHEVCProfile(outputProfile);
 
     std::optional<uint8_t> h264Level;
-    if (isH264Profile(outputProfile)) {
+    if (isH264Profile(outputProfile) || isHEVCProfile(outputProfile)) {
         h264Level = c2LevelToV4L2Level(mInterface->getOutputLevel());
     }
 

@@ -134,6 +134,53 @@ C2R EncodeInterface::H264ProfileLevelSetter(bool /*mayBlock*/,
     return C2R::Ok();
 }
 
+C2R EncodeInterface::HEVCProfileLevelSetter(bool /*mayBlock*/,
+                                            C2P<C2StreamProfileLevelInfo::output>& info,
+                                            const C2P<C2StreamPictureSizeInfo::input>& videoSize,
+                                            const C2P<C2StreamFrameRateInfo::output>& frameRate,
+                                            const C2P<C2StreamBitrateInfo::output>& bitrate) {
+    // Main tier limits of Tables A.8 and A.9: luma samples per picture and per second, bit rate.
+    static constexpr struct {
+        C2Config::level_t level;
+        uint64_t maxLumaPs;
+        uint64_t maxLumaSr;
+        uint32_t maxBR;
+    } kLimits[] = {
+            {C2Config::LEVEL_HEVC_MAIN_1, 36864, 552960, 128000},
+            {C2Config::LEVEL_HEVC_MAIN_2, 122880, 3686400, 1500000},
+            {C2Config::LEVEL_HEVC_MAIN_2_1, 245760, 7372800, 3000000},
+            {C2Config::LEVEL_HEVC_MAIN_3, 552960, 16588800, 6000000},
+            {C2Config::LEVEL_HEVC_MAIN_3_1, 983040, 33177600, 10000000},
+            {C2Config::LEVEL_HEVC_MAIN_4, 2228224, 66846720, 12000000},
+            {C2Config::LEVEL_HEVC_MAIN_4_1, 2228224, 133693440, 20000000},
+            {C2Config::LEVEL_HEVC_MAIN_5, 8912896, 267386880, 25000000},
+            {C2Config::LEVEL_HEVC_MAIN_5_1, 8912896, 534773760, 40000000},
+    };
+
+    if (!info.F(info.v.profile).supportsAtAll(info.v.profile)) {
+        info.set().profile = C2Config::PROFILE_HEVC_MAIN;
+    }
+
+    const uint64_t lumaPs = static_cast<uint64_t>(videoSize.v.width) * videoSize.v.height;
+    const double lumaSr = lumaPs * frameRate.v.value;
+
+    // The lowest level that covers the stream, but never below the requested one. The highest
+    // level serves streams beyond the table, such as high bit rates.
+    C2Config::level_t level = C2Config::LEVEL_HEVC_MAIN_5_1;
+    for (const auto& limit : kLimits) {
+        if (lumaPs <= limit.maxLumaPs && lumaSr <= limit.maxLumaSr &&
+            bitrate.v.value <= limit.maxBR) {
+            level = limit.level;
+            break;
+        }
+    }
+    if (!info.F(info.v.level).supportsAtAll(info.v.level) || info.v.level < level) {
+        info.set().level = level;
+    }
+
+    return C2R::Ok();
+}
+
 C2R EncodeInterface::VP9ProfileLevelSetter(bool /*mayBlock*/,
                                            C2P<C2StreamProfileLevelInfo::output>& info,
                                            const C2P<C2StreamPictureSizeInfo::input>& /*videoSize*/,
@@ -282,6 +329,27 @@ void EncodeInterface::Initialize(const C2String& name, const SupportedCapabiliti
                              .withConstValue(new C2StreamProfileLevelInfo::output(
                                      0u, C2Config::PROFILE_VP8_0, C2Config::LEVEL_UNUSED))
                              .build());
+    } else if (caps.codec == VideoCodec::HEVC) {
+        outputMime = MEDIA_MIMETYPE_VIDEO_HEVC;
+        addParameter(
+                DefineParam(mProfileLevel, C2_PARAMKEY_PROFILE_LEVEL)
+                        .withDefault(new C2StreamProfileLevelInfo::output(
+                                0u, C2Config::PROFILE_HEVC_MAIN, C2Config::LEVEL_HEVC_MAIN_1))
+                        .withFields(
+                                {C2F(mProfileLevel, profile)
+                                         .oneOf({C2Config::PROFILE_HEVC_MAIN}),
+                                 C2F(mProfileLevel, level)
+                                         .oneOf({C2Config::LEVEL_HEVC_MAIN_1,
+                                                 C2Config::LEVEL_HEVC_MAIN_2,
+                                                 C2Config::LEVEL_HEVC_MAIN_2_1,
+                                                 C2Config::LEVEL_HEVC_MAIN_3,
+                                                 C2Config::LEVEL_HEVC_MAIN_3_1,
+                                                 C2Config::LEVEL_HEVC_MAIN_4,
+                                                 C2Config::LEVEL_HEVC_MAIN_4_1,
+                                                 C2Config::LEVEL_HEVC_MAIN_5,
+                                                 C2Config::LEVEL_HEVC_MAIN_5_1})})
+                        .withSetter(HEVCProfileLevelSetter, mInputVisibleSize, mFrameRate, mBitrate)
+                        .build());
     } else if (caps.codec == VideoCodec::VP9) {
         outputMime = MEDIA_MIMETYPE_VIDEO_VP9;
         C2Config::profile_t minProfile = static_cast<C2Config::profile_t>(

@@ -612,6 +612,9 @@ bool V4L2Encoder::configureDevice(C2Config::profile_t outputProfile,
         outputProfile <= C2Config::PROFILE_AVC_ENHANCED_MULTIVIEW_DEPTH_HIGH) {
         return configureH264(outputProfile, outputH264Level);
     }
+    if (isHEVCProfile(outputProfile)) {
+        return configureHEVC(outputH264Level);
+    }
 
     return true;
 }
@@ -664,6 +667,42 @@ bool V4L2Encoder::configureH264(C2Config::profile_t outputProfile,
 
     // Ignore return value as these controls are optional.
     mDevice->setExtCtrls(V4L2_CTRL_CLASS_MPEG, std::move(h264Ctrls));
+
+    return true;
+}
+
+bool V4L2Encoder::configureHEVC(std::optional<const uint8_t> outputLevel) {
+    // Ask the device to repeat the VPS, SPS and PPS before each IDR.
+    if (mDevice->isCtrlExposed(V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR)) {
+        mDevice->setExtCtrls(V4L2_CTRL_CLASS_MPEG,
+                             {V4L2ExtCtrl(V4L2_CID_MPEG_VIDEO_PREPEND_SPSPPS_TO_IDR, 1)});
+    }
+    mInjectParamsBeforeIDR = false;
+
+    if (!mDevice->setExtCtrls(V4L2_CTRL_CLASS_MPEG,
+                              {V4L2ExtCtrl(V4L2_CID_MPEG_VIDEO_HEVC_PROFILE,
+                                           V4L2_MPEG_VIDEO_HEVC_PROFILE_MAIN)})) {
+        ALOGE("Failed setting the HEVC profile");
+        return false;
+    }
+
+    // Drivers default to level 1, which only covers very small pictures.
+    const int32_t level =
+            static_cast<int32_t>(outputLevel.value_or(V4L2_MPEG_VIDEO_HEVC_LEVEL_5_1));
+    if (!mDevice->setExtCtrls(V4L2_CTRL_CLASS_MPEG,
+                              {V4L2ExtCtrl(V4L2_CID_MPEG_VIDEO_HEVC_LEVEL, level)})) {
+        ALOGE("Failed setting the HEVC level");
+        return false;
+    }
+
+    // Optional controls: no B-frames, for lowest decoding latency, and the parameter sets in
+    // the buffer of the first frame.
+    std::vector<V4L2ExtCtrl> ctrls;
+    ctrls.emplace_back(V4L2_CID_MPEG_VIDEO_B_FRAMES, 0);
+    ctrls.emplace_back(V4L2_CID_MPEG_VIDEO_HEVC_MAX_QP, 51);
+    ctrls.emplace_back(V4L2_CID_MPEG_VIDEO_HEADER_MODE,
+                       V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME);
+    mDevice->setExtCtrls(V4L2_CTRL_CLASS_MPEG, std::move(ctrls));
 
     return true;
 }
